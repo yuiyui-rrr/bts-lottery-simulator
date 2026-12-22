@@ -103,34 +103,39 @@ st.markdown(f"""
 </div>
 """, unsafe_allow_html=True)
 
+st.caption("最初はすべて未選択です。申し込む内容を選んでから計算してください。")
 st.subheader("① 申し込む先行受付")
 presale_order = ["CD購入者先行", "日本公式FC先行", "日本公式MOBILE先行", "GLOBAL FC先行"]
-chosen_presales = st.multiselect("申し込む先行を選んでね", presale_order, default=presale_order)
+chosen_presales = st.multiselect("申し込む先行を選んでね", presale_order, default=[])
 chosen_presales = [p for p in presale_order if p in chosen_presales]
 
 st.subheader("② 申し込む席種")
 a, b = st.columns(2)
 with a:
-    use_vvip = st.checkbox("VVIP・VIP枠", value=True)
-    vvip_seat = st.radio("席種", ["VVIP", "VIP"], horizontal=True, disabled=not use_vvip, key="vvip")
+    use_vvip = st.checkbox("VVIP・VIP枠", value=False)
+    vvip_choice = st.selectbox("席種", ["選択してください", "VVIP", "VIP"], index=0, disabled=not use_vvip, key="vvip")
 with b:
-    use_ss = st.checkbox("SS・S・A枠", value=True)
-    ss_seat = st.radio("席種", ["SS", "S", "A"], horizontal=True, disabled=not use_ss, key="ss")
+    use_ss = st.checkbox("SS・S・A枠", value=False)
+    ss_choice = st.selectbox("席種", ["選択してください", "SS", "S", "A"], index=0, disabled=not use_ss, key="ss")
 
+st.caption("現在のモデルでは、選んだ席種の組み合わせを選択した全公演に共通して適用します。")
 st.subheader("③ 公演日と枚数")
 shows = ["4/8(木)", "4/10(土)", "4/11(日)", "4/24(土)", "4/25(日)", "4/27(火)", "4/28(水)"]
-selected_shows = st.multiselect("申し込む公演日", shows, default=shows)
+selected_shows = st.multiselect("申し込む公演日", shows, default=[])
 ticket_counts = {}
-weekends = {"4/10(土)", "4/11(日)", "4/24(土)", "4/25(日)"}
+
 if selected_shows:
     cols = st.columns(2)
     for i, show in enumerate(selected_shows):
-        default_n = 2 if show in weekends else 1
         with cols[i % 2]:
-            ticket_counts[show] = st.selectbox(f"{show}の枚数", [1, 2, 3, 4], index=default_n-1, key=f"n_{show}")
+            ticket_counts[show] = st.selectbox(
+                f"{show}の枚数", ["選択してください", 1, 2, 3, 4],
+                index=0, key=f"n_{show}"
+            )
 
 st.subheader("④ 当選しやすさの想定")
-scenario = st.radio("想定を選んでね", ["高め（当たりにくい）", "標準", "低め（当たりやすい）"], index=1, horizontal=True)
+scenario = st.radio("想定を選んでね", ["選択してください", "きびしめ", "標準", "やさしめ"], index=0, horizontal=True)
+
 
 if st.button("💜 当選見込みを計算する", use_container_width=True):
     if not chosen_presales:
@@ -138,56 +143,53 @@ if st.button("💜 当選見込みを計算する", use_container_width=True):
     elif not selected_shows:
         st.error("公演日を1つ以上選んでね。")
     elif not (use_vvip or use_ss):
-        st.error("席種を1つ以上選んでね。")
+        st.error("席種グループを1つ以上選んでね。")
+    elif use_vvip and vvip_choice == "選択してください":
+        st.error("VVIP・VIP枠の席種を選んでね。")
+    elif use_ss and ss_choice == "選択してください":
+        st.error("SS・S・A枠の席種を選んでね。")
+    elif any(ticket_counts.get(show) == "選択してください" for show in selected_shows):
+        st.error("選んだ公演日の枚数をすべて選んでね。")
+    elif scenario == "選択してください":
+        st.error("きびしめ・標準・やさしめから想定を選んでね。")
     else:
-        # All values below are illustrative assumptions, not official odds or disclosed allocations.
-        base = {"高め（当たりにくい）": 0.010, "標準": 0.020, "低め（当たりやすい）": 0.035}[scenario]
-        presale_factor = {
-            "CD購入者先行": 1.00,
-            "日本公式FC先行": 0.82,
-            "日本公式MOBILE先行": 0.68,
-            "GLOBAL FC先行": 0.54,
-        }
-        seat_factors = []
-        if use_vvip:
-            seat_factors.append({"VVIP": 0.42, "VIP": 0.70}[vvip_seat])
-        if use_ss:
-            seat_factors.append({"SS": 0.90, "S": 1.08, "A": 1.20}[ss_seat])
-        seat_factor = min(1.55, sum(seat_factors))
+        from lottery_model import calculate_exact
 
-        # Track each date separately. A date already won in an earlier presale
-        # is treated as unavailable in later presales.
-        no_win_by_show = {show: 1.0 for show in selected_shows}
-        cumulative = 0.0
-        rows = []
-        for presale in chosen_presales:
-            for show in selected_shows:
-                n = ticket_counts[show]
-                ticket_factor = {1: 1.00, 2: 0.88, 3: 0.77, 4: 0.68}[n]
-                p = min(0.15, max(0.001, base * presale_factor[presale] * seat_factor * ticket_factor))
-                no_win_by_show[show] *= (1 - p)
-            new_cumulative = 1 - __import__("math").prod(no_win_by_show.values())
-            newly_won = max(0.0, new_cumulative - cumulative)
-            rows.append((presale, newly_won, new_cumulative))
-            cumulative = new_cumulative
+        seats_by_show = {}
+        for show in selected_shows:
+            selected_seats = []
+            if use_vvip:
+                selected_seats.append(vvip_choice)
+            if use_ss:
+                selected_seats.append(ss_choice)
+            seats_by_show[show] = selected_seats
+
+        result = calculate_exact(
+            selected_shows=selected_shows,
+            chosen_presales=[p for p in presale_order if p in chosen_presales],
+            scenario=scenario,
+            seats_by_show=seats_by_show,
+            tickets_by_show=ticket_counts,
+        )
 
         st.subheader("シミュレーション結果")
-        for name, new_chance, total in rows:
+        for row in result["rows"]:
             st.markdown(f"""
             <div class="result">
-              <strong>{name}</strong><br>
-              この先行で初めて1公演以上当たる見込み<br>
-              <span style="font-size:1.25rem;font-weight:800;color:#3e2857;">{new_chance*100:.1f}%</span><br>
-              ここまでの累計：<b>{total*100:.1f}%</b>
+              <strong>{row['presale']}</strong><br>
+              この先行で初めて1公演以上当選する見込み<br>
+              <span style="font-size:1.25rem;font-weight:800;color:#3e2857;">{row['first_hit']*100:.1f}%</span><br>
+              ここまでの累計：<b>{row['cumulative']*100:.1f}%</b>
             </div>
             """, unsafe_allow_html=True)
-            st.progress(min(total, 1.0))
-        st.markdown(f"### 💜 1公演以上当たる累計見込み：{cumulative*100:.1f}%")
-        st.caption("※仮定に基づく試算です。実際の応募人数・席種別応募数・受付枠・抽選方式は非公開のため、実際の当選確率ではありません。")
+            st.progress(row["cumulative"])
+        st.markdown(f"### 💜 1公演以上当たる累計見込み：{result['total']*100:.1f}%")
+        st.caption("※3つの想定と各係数は独自の仮定です。公式の当選確率ではなく、実際の応募人数・席種別応募数・受付枠・抽選方式を反映したものではありません。")
 
 with st.expander("このシミュレーターについて"):
-    st.write("先行受付ごとに異なる仮定を置いて比較します。前の先行で当選した公演は、後の先行では対象外として扱う想定です。")
-    st.write("先行ごとの係数や枚数補正は仮置きで、公式データではありません。実際の受付条件・枚数制限は必ず公式案内を確認してください。")
-    st.write("これは操作確認用の試作版です。友達に公開する前に、実際の抽選ルールに合わせて計算モデルの検証が必要です。")
+    st.write("各公演は、いったん当選した後の先行受付では再度抽選対象にしない前提で、先行順に計算します。")
+    st.write("きびしめ・標準・やさしめは、実際の倍率が非公開であることを踏まえた独自の想定です。数字は公式データに基づくものではありません。")
+    st.write("席種の組み合わせ・先行ごとの応募資格・枚数制限は受付によって異なります。実際の応募前に必ず公式案内をご確認ください。")
+    st.write("この結果は応募方針を比較するための参考シミュレーションであり、公式の当選確率や当選を保証するものではありません。")
 
 st.markdown("<p class='note' style='text-align:center;padding:14px 0;'>✦ ARMYの願いが届きますように ✦</p>", unsafe_allow_html=True)
